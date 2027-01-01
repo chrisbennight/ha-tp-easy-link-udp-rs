@@ -32,7 +32,7 @@ docker run -d --name "$name" -v "$config:/config" "$image" >/dev/null
 check() {
   for _ in $(seq 60); do
     docker logs --since "$1" "$name" >"$root/build/log" 2>&1
-    if grep "not ready yet" "$root/build/log"; then
+    if grep "tplink_easy_smart_udp integration not ready yet: ESCP request timed out" "$root/build/log"; then
       if grep -E "ERROR.*tplink|blocking call" "$root/build/log"; then exit 1; fi
       return
     fi
