@@ -23,7 +23,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from .connection import async_discover, async_log_in
+from .connection import async_discover, async_find_mac, async_log_in
 from .const import DOMAIN
 from .library import EasySmartError, LoginError
 
@@ -36,7 +36,7 @@ class EasySmartConfigFlow(ConfigFlow, domain=DOMAIN):
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {CONF_USERNAME: "admin"}
-        self._ask: tuple[str, ...] = ()
+        self._ask_address = False
         self._title = ""
         self._login: asyncio.Task | None = None
         self._errors: dict[str, str] = {}
@@ -71,11 +71,24 @@ class EasySmartConfigFlow(ConfigFlow, domain=DOMAIN):
                 return self.async_show_form(
                     step_id="user", data_schema=probatio.Schema(schema)
                 )
-        if user_input is None or user_input[CONF_SWITCH] == MANUAL:
-            self._ask = (CONF_ADDRESS, CONF_MAC)
-        else:
-            address, mac = user_input[CONF_SWITCH].split()
-            self._data |= {CONF_ADDRESS: address, CONF_MAC: mac}
+            return await self.async_step_not_found()
+        if user_input[CONF_SWITCH] == MANUAL:
+            return await self.async_step_manual()
+        address, mac = user_input[CONF_SWITCH].split()
+        self._data |= {CONF_ADDRESS: address, CONF_MAC: mac}
+        return await self.async_step_connect()
+
+    async def async_step_not_found(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Offer another search when no switch answered."""
+        return self.async_show_menu(step_id="not_found", menu_options=["user", MANUAL])
+
+    async def async_step_manual(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Enter the address of a switch."""
+        self._ask_address = True
         return await self.async_step_connect()
 
     async def async_step_reauth(
@@ -90,7 +103,7 @@ class EasySmartConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         """Change the address or login."""
         self._data = dict(self._get_reconfigure_entry().data)
-        self._ask = (CONF_ADDRESS,)
+        self._ask_address = True
         return await self.async_step_connect()
 
     async def async_step_connect(
@@ -99,14 +112,22 @@ class EasySmartConfigFlow(ConfigFlow, domain=DOMAIN):
         """Ask for the login, and for the address when it is not known."""
         if user_input is not None:
             self._data |= user_input
-            self._data[CONF_MAC] = format_mac(self._data[CONF_MAC])
-            if self.source == SOURCE_USER:
-                await self.async_set_unique_id(self._data[CONF_MAC])
-                self._abort_if_unique_id_configured()
-            return await self.async_step_login()
+            if self.source != SOURCE_USER:
+                return await self.async_step_login()
+            if self._ask_address:
+                try:
+                    mac = await async_find_mac(self.hass, self._data[CONF_ADDRESS])
+                except (EasySmartError, ValueError) as err:
+                    self._errors = {"base": "cannot_connect"}
+                    self._error = str(err)
+                    return await self.async_step_connect()
+                if mac is None:
+                    return await self.async_step_mac()
+                self._data[CONF_MAC] = mac
+            return await self.async_step_mac({CONF_MAC: self._data[CONF_MAC]})
         schema = probatio.Schema(
             {
-                **{probatio.Required(key): str for key in self._ask},
+                **({probatio.Required(CONF_ADDRESS): str} if self._ask_address else {}),
                 probatio.Required(CONF_USERNAME): str,
                 probatio.Required(CONF_PASSWORD): TextSelector(
                     TextSelectorConfig(type=TextSelectorType.PASSWORD)
@@ -119,6 +140,23 @@ class EasySmartConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=self.add_suggested_values_to_schema(schema, suggested),
             errors=self._errors,
             description_placeholders={"error": self._error},
+        )
+
+    async def async_step_mac(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the MAC address when the switch did not tell it."""
+        if user_input is not None:
+            self._data[CONF_MAC] = format_mac(user_input[CONF_MAC])
+            await self.async_set_unique_id(self._data[CONF_MAC])
+            self._abort_if_unique_id_configured()
+            return await self.async_step_login()
+        return self.async_show_form(
+            step_id="mac",
+            data_schema=self.add_suggested_values_to_schema(
+                probatio.Schema({probatio.Required(CONF_MAC): str}), self._data
+            ),
+            description_placeholders={"address": self._data[CONF_ADDRESS]},
         )
 
     async def async_step_login(
