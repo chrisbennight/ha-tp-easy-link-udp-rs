@@ -84,10 +84,10 @@ async def test_one_failing_adapter_does_not_stop_the_search(
     )
     info = Row(mac=MAC, address="198.51.100.10")
 
-    def discover(interface, *args, **kwargs):
-        if interface == "192.0.2.1":
+    def discover(*args, **kwargs):
+        if args[3] == "192.0.2.255":
             raise EasySmartError("busy")
-        return [info]
+        return [info] if args[3] == "198.51.100.255" else []
 
     library.discover.side_effect = discover
 
@@ -96,7 +96,7 @@ async def test_one_failing_adapter_does_not_stop_the_search(
 
     with patch.object(connection, "async_get_interfaces", interfaces):
         assert await connection.async_discover(hass) == [info]
-    assert caplog.text.count("Could not search from 192.0.2.1: busy") == 1
+    assert caplog.text.count("Could not search 192.0.2.255 from 192.0.2.1: busy") == 1
     # The system sends this broadcast from the default adapter only.
     assert {(c.args[0], c.args[3]) for c in library.discover.call_args_list} == {
         ("192.0.2.1", "192.0.2.255"),

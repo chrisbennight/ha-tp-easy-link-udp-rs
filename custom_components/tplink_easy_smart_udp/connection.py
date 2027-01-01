@@ -141,20 +141,22 @@ async def async_discover(
             # broadcast above. The system sends this one from the default
             # adapter only, whichever adapter the library is given.
             targets.append("255.255.255.255")
-        searched = False
+        errors: dict[str, EasySmartError] = {}
+        sent: set[str] = set()
         for wait in SEARCH_WAITS:
             for target in targets:
                 try:
                     replies = await _async_ask(hass, interface, target, wait)
                 except EasySmartError as err:
                     # Another request or adapter can still find the switch.
-                    error = err
+                    errors[target] = err
                     continue
-                searched = True
+                sent.add(target)
                 for info in replies:
                     found.setdefault((format_mac(info.mac), info.address), info)
-        if not searched:
-            _LOGGER.warning("Could not search from %s: %s", ip.ip, error)
+        for target, err in errors.items():
+            if target not in sent:
+                _LOGGER.warning("Could not search %s from %s: %s", target, ip.ip, err)
     return list(found.values())
 
 
