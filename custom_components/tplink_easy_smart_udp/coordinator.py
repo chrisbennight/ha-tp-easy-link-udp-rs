@@ -10,15 +10,15 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, CONF_MAC
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.debounce import Debouncer
-from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
     UpdateFailedUnreachable,
 )
 
-from .connection import async_discover, async_open_switch
+from .connection import async_discover, async_open_switch, known_tables
 from .const import (
     CONF_CYCLE_WAIT,
     CONF_POLL_INTERVAL,
@@ -38,14 +38,6 @@ from .library import (
 
 _LOGGER = logging.getLogger(__name__)
 
-OPTIONAL_TABLES = (
-    "counters",
-    "led",
-    "poe_budget",
-    "poe_extended",
-    "poe_ports",
-    "poe_recovery_ports",
-)
 POWER_ON_ATTEMPTS = 5
 POWER_ON_RETRY_SECONDS = 5
 
@@ -148,14 +140,14 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         The library remembers a table that stayed silent as missing, so look
         again when one that answered before is not there.
         """
-        known = set(self.config_entry.data.get(CONF_TABLES, ()))
+        data = self.config_entry.data
         for _ in range(2):
-            self._switch = await async_open_switch(self.hass, self.config_entry.data)
+            self._switch = await async_open_switch(self.hass, data)
             snapshot = await self._async_call("read")
-            found = {t for t in OPTIONAL_TABLES if getattr(snapshot, t) is not None}
-            if known <= found:
+            tables = known_tables(data, snapshot)
+            if all(getattr(snapshot, table) is not None for table in tables):
                 break
-        self._update_entry({CONF_TABLES: sorted(known | found)})
+        self._update_entry({CONF_TABLES: tables})
         return snapshot
 
     async def _async_follow(self) -> bool:
@@ -163,10 +155,14 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         data = self.config_entry.data
         for info in await async_discover(self.hass, near=data[CONF_ADDRESS]):
             if (
-                format_mac(info.mac) == data[CONF_MAC]
+                dr.format_mac(info.mac) == data[CONF_MAC]
                 and info.address != data[CONF_ADDRESS]
             ):
                 self._update_entry({CONF_ADDRESS: info.address})
+                if self.device_id:
+                    dr.async_get(self.hass).async_update_device(
+                        self.device_id, configuration_url=f"http://{info.address}"
+                    )
                 return True
         return False
 
@@ -212,6 +208,7 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
                 break
             except EasySmartError as err:
                 if attempt == POWER_ON_ATTEMPTS:
+                    await self.async_request_refresh()
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,
                         translation_key="power_on_failed",

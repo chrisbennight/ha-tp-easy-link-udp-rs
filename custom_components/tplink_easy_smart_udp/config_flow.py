@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Mapping
+import logging
 from typing import Any
 
 import probatio
@@ -27,6 +28,8 @@ from .connection import async_discover, async_log_in
 from .const import DOMAIN
 from .library import EasySmartError, LoginError
 
+_LOGGER = logging.getLogger(__name__)
+
 CONF_SWITCH = "switch"
 MANUAL = "manual"
 
@@ -49,7 +52,8 @@ class EasySmartConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is None:
             try:
                 found = await async_discover(self.hass)
-            except EasySmartError:
+            except EasySmartError as err:
+                _LOGGER.warning("Could not search for switches: %s", err)
                 found = []
             options = {
                 f"{info.address} {mac}": SelectOptionDict(

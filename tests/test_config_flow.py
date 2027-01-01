@@ -11,6 +11,14 @@ from homeassistant.data_entry_flow import FlowResultType
 from .conftest import DATA, MAC, EasySmartError, LoginError, SwitchTimeoutError, library
 
 DOMAIN = "tplink_easy_smart_udp"
+TABLES = [
+    "counters",
+    "led",
+    "poe_budget",
+    "poe_extended",
+    "poe_ports",
+    "poe_recovery_ports",
+]
 LOGIN = {"username": "admin", "password": "secret"}
 
 
@@ -48,7 +56,11 @@ async def test_discovered_switch_finds_its_login_method(
     result = await submit(hass, flow, LOGIN)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == "Desk"
-    assert result["data"] == DATA | {"session": "token", "offer": "fixed-short"}
+    assert result["data"] == DATA | {
+        "session": "token",
+        "offer": "fixed-short",
+        "tables": TABLES,
+    }
 
 
 @pytest.mark.parametrize(
@@ -72,7 +84,25 @@ async def test_manual_switch_after_an_error(
     switch.check_login.side_effect = None
     result = await submit(hass, flow, data)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == DATA
+    assert result["data"] == DATA | {"tables": TABLES}
+
+
+async def test_a_failed_read_is_not_a_wrong_password(
+    hass: HomeAssistant, switch: Mock
+) -> None:
+    """The error is the one from the login method the switch accepted."""
+    switch.check_login.side_effect = [
+        LoginError("no"),
+        None,
+        LoginError("no"),
+        SwitchTimeoutError(),
+    ]
+    switch.read.side_effect = SwitchTimeoutError("no answer")
+    flow = await start(hass)
+    data = LOGIN | {"address": "192.0.2.10", "mac": MAC}
+    result = await submit(hass, flow, data)
+    assert result["errors"] == {"base": "cannot_connect"}
+    assert result["description_placeholders"] == {"error": "no answer"}
 
 
 async def test_a_switch_is_added_once(hass: HomeAssistant, entry) -> None:

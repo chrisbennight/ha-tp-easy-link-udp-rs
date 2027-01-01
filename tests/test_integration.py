@@ -211,7 +211,22 @@ async def test_the_switch_is_found_at_a_new_address(
     library.discover.return_value = [Row(mac=MAC.upper(), address="192.0.2.99")]
     await poll(hass)
     assert entry.data["address"] == "192.0.2.99"
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device.configuration_url == "http://192.0.2.99"
     assert state(hass, "switch", "1_port") == "on"
+
+
+async def test_a_switch_behind_a_relay_is_followed(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """The switch need not share a network with Home Assistant."""
+    hass.config_entries.async_update_entry(
+        entry, data={**entry.data, "address": "198.51.100.10"}
+    )
+    switch.read.side_effect = [SwitchTimeoutError()] * 2 + [make_snapshot()]
+    library.discover.return_value = [Row(mac=MAC, address="198.51.100.99")]
+    await poll(hass)
+    assert entry.data["address"] == "198.51.100.99"
 
 
 async def test_a_silent_table_is_looked_for_again(
@@ -276,10 +291,14 @@ async def test_power_cycle_says_when_power_stays_off(
 ) -> None:
     """The error names the port when every attempt fails."""
     switch.set_poe_port.side_effect = [None] + [SwitchTimeoutError("t")] * 5
+    reading = make_snapshot()
+    reading.poe_ports[0].enabled = False
+    switch.read.return_value = reading
     with pytest.raises(HomeAssistantError) as raised:
         await act(hass, "button", "1_power_cycle", "press")
     assert raised.value.translation_key == "power_on_failed"
     assert raised.value.translation_placeholders == {"port": "1", "error": "t"}
+    assert state(hass, "switch", "1_poe") == "off"
 
 
 async def test_power_cycle_outlives_its_caller(
