@@ -11,6 +11,7 @@ from typing import Any, NamedTuple
 from homeassistant.components import network
 from homeassistant.const import CONF_ADDRESS, CONF_MAC, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import format_mac
 
 from .const import CONF_OFFER, CONF_SESSION, CONF_TABLES, PROTOCOL_KEY
 from .library import EasySmartError, LoginError, Snapshot, Switch, SwitchInfo, discover
@@ -26,6 +27,10 @@ LOGIN_METHODS = (
 )
 
 MAC_ADDRESS = re.compile("[0-9a-f]{2}(:[0-9a-f]{2}){5}")
+
+# Seconds to wait after each search request. A reply only counts until the next
+# request goes out, so the last wait leaves time for a slow switch.
+SEARCH_WAITS = (0.5, 0.5, 1.0)
 
 OPTIONAL_TABLES = (
     "counters",
@@ -43,6 +48,7 @@ class Interface(NamedTuple):
     ip: IPv4Interface
     mac: str
     enabled: bool
+    default: bool
 
 
 async def async_get_interfaces(hass: HomeAssistant) -> list[Interface]:
@@ -57,6 +63,7 @@ async def async_get_interfaces(hass: HomeAssistant) -> list[Interface]:
                 IPv4Interface(f"{ip['address']}/{ip['network_prefix']}"),
                 mac,
                 adapter["enabled"],
+                adapter["default"],
             )
             for adapter in adapters
             if (path := Path(f"/sys/class/net/{adapter['name']}/address")).exists()
@@ -69,13 +76,18 @@ async def async_get_interfaces(hass: HomeAssistant) -> list[Interface]:
     return await hass.async_add_executor_job(read)
 
 
-async def async_open_switch(hass: HomeAssistant, data: Mapping[str, Any]) -> Switch:
-    """Prepare a switch on the adapter that shares its network."""
+async def _async_interface_for(hass: HomeAssistant, address: str) -> Interface:
+    """Return the adapter that shares a network with the address, or the default."""
     interfaces = await async_get_interfaces(hass)
     if not interfaces:
         raise EasySmartError("Home Assistant has no IPv4 network adapter")
-    address = ip_address(data[CONF_ADDRESS])
-    interface = next((i for i in interfaces if address in i.ip.network), interfaces[0])
+    ip = ip_address(address)
+    return next((i for i in interfaces if ip in i.ip.network), interfaces[0])
+
+
+async def async_open_switch(hass: HomeAssistant, data: Mapping[str, Any]) -> Switch:
+    """Prepare a switch on the adapter that shares its network."""
+    interface = await _async_interface_for(hass, data[CONF_ADDRESS])
     return await hass.async_add_executor_job(
         partial(
             Switch,
@@ -98,28 +110,70 @@ def known_tables(data: Mapping[str, Any], snapshot: Snapshot) -> list[str]:
     return sorted(found.union(data.get(CONF_TABLES, ())))
 
 
+async def _async_ask(
+    hass: HomeAssistant, interface: Interface, target: str, wait: float
+) -> list[SwitchInfo]:
+    """Ask the switches at one address, often a broadcast, who they are."""
+    return await hass.async_add_executor_job(
+        partial(
+            discover,
+            str(interface.ip.ip),
+            interface.mac,
+            PROTOCOL_KEY,
+            target,
+            window=wait,
+        )
+    )
+
+
 async def async_discover(
     hass: HomeAssistant, near: str | None = None
 ) -> list[SwitchInfo]:
     """Find switches on the enabled adapters, and on the network of one address."""
-    found = []
+    found: dict[tuple[str, str], SwitchInfo] = {}
     for interface in await async_get_interfaces(hass):
         ip = interface.ip
-        if interface.enabled or (near and ip_address(near) in ip.network):
-            try:
-                found += await hass.async_add_executor_job(
-                    partial(
-                        discover,
-                        str(ip.ip),
-                        interface.mac,
-                        PROTOCOL_KEY,
-                        str(ip.network.broadcast_address),
-                    )
-                )
-            except EasySmartError as err:
-                # The other adapters can still find the switch.
-                _LOGGER.warning("Could not search from %s: %s", ip.ip, err)
-    return found
+        if not (interface.enabled or (near and ip_address(near) in ip.network)):
+            continue
+        targets = [str(ip.network.broadcast_address)]
+        if interface.default:
+            # A switch with an address from another network can ignore the
+            # broadcast above. The system sends this one from the default
+            # adapter only, whichever adapter the library is given.
+            targets.append("255.255.255.255")
+        errors: dict[str, EasySmartError] = {}
+        sent: set[str] = set()
+        for wait in SEARCH_WAITS:
+            for target in targets:
+                try:
+                    replies = await _async_ask(hass, interface, target, wait)
+                except EasySmartError as err:
+                    # Another request or adapter can still find the switch.
+                    errors[target] = err
+                    continue
+                sent.add(target)
+                for info in replies:
+                    found.setdefault((format_mac(info.mac), info.address), info)
+        for target, err in errors.items():
+            if target not in sent:
+                _LOGGER.warning("Could not search %s from %s: %s", target, ip.ip, err)
+    return list(found.values())
+
+
+async def async_find_mac(hass: HomeAssistant, address: str) -> str | None:
+    """Ask the switch at an address for its MAC address."""
+    interface = await _async_interface_for(hass, address)
+    for wait in SEARCH_WAITS:
+        try:
+            replies = await _async_ask(hass, interface, address, wait)
+        except EasySmartError as err:
+            # The next request can still work, and setup can go on without it.
+            _LOGGER.warning("Could not ask %s for its MAC address: %s", address, err)
+            continue
+        for info in replies:
+            if info.address == address:
+                return format_mac(info.mac)
+    return None
 
 
 async def async_log_in(

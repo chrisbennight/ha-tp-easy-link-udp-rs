@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import timedelta
+from ipaddress import IPv4Interface
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, call, patch
 
@@ -27,6 +28,7 @@ from .conftest import (
     SwitchTimeoutError,
     UnconfirmedError,
     add_entry,
+    answer_at,
     library,
     make_snapshot,
 )
@@ -73,17 +75,63 @@ async def test_a_silent_table_after_a_timeout_is_looked_for_again(
 
 
 async def test_one_failing_adapter_does_not_stop_the_search(
-    hass: HomeAssistant, switch: Mock
+    hass: HomeAssistant, switch: Mock, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Switches on the other adapters are still found."""
     adapter = (await connection.async_get_interfaces(hass))[0]
-    library.discover.side_effect = [EasySmartError("busy"), [Row(mac=MAC)]]
+    other = connection.Interface(
+        IPv4Interface("198.51.100.1/24"), "02:00:00:00:00:03", True, False
+    )
+    info = Row(mac=MAC, address="198.51.100.10")
+
+    def discover(*args, **kwargs):
+        if args[3] == "192.0.2.255":
+            raise EasySmartError("busy")
+        return [info] if args[3] == "198.51.100.255" else []
+
+    library.discover.side_effect = discover
 
     async def interfaces(hass: HomeAssistant) -> list[connection.Interface]:
-        return [adapter, adapter]
+        return [adapter, other]
 
     with patch.object(connection, "async_get_interfaces", interfaces):
-        assert await connection.async_discover(hass) == [Row(mac=MAC)]
+        assert await connection.async_discover(hass) == [info]
+    assert caplog.text.count("Could not search 192.0.2.255 from 192.0.2.1: busy") == 1
+    # The system sends this broadcast from the default adapter only.
+    assert {(c.args[0], c.args[3]) for c in library.discover.call_args_list} == {
+        ("192.0.2.1", "192.0.2.255"),
+        ("192.0.2.1", "255.255.255.255"),
+        ("198.51.100.1", "198.51.100.255"),
+    }
+
+
+@pytest.mark.parametrize("target", ["192.0.2.255", "255.255.255.255"])
+async def test_either_broadcast_finds_a_switch(
+    hass: HomeAssistant, switch: Mock, target: str
+) -> None:
+    """A switch that answers one of them every time is listed once."""
+    library.discover.side_effect = answer_at(target)
+    assert [i.address for i in await connection.async_discover(hass)] == ["192.0.2.10"]
+
+
+async def test_a_lost_search_request_is_repeated(
+    hass: HomeAssistant, switch: Mock
+) -> None:
+    """A switch is found when only the last request reaches it."""
+    info = Row(mac=MAC, address="192.0.2.10")
+    library.discover.side_effect = [[], EasySmartError("busy"), [], [], [], [info]]
+    assert await connection.async_discover(hass) == [info]
+
+
+async def test_copies_of_a_reply_are_merged(hass: HomeAssistant, switch: Mock) -> None:
+    """Two switches that answer every request are two results."""
+    library.discover.return_value = [
+        Row(mac=MAC, address="192.0.2.10"),
+        Row(mac=MAC.replace(":", "-"), address="192.0.2.10"),
+        Row(mac="02:00:00:00:00:04", address="192.0.2.11"),
+    ]
+    found = await connection.async_discover(hass)
+    assert [info.address for info in found] == ["192.0.2.10", "192.0.2.11"]
 
 
 @pytest.mark.parametrize("poe", [True, False])

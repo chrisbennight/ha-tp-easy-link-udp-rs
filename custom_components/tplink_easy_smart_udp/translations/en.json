@@ -8,17 +8,31 @@
           "switch": "Switch"
         }
       },
+      "not_found": {
+        "title": "No switches found",
+        "description": "No new switches responded to the search. Try searching again, or type in the switch's IP address manually.",
+        "menu_options": {
+          "user": "Search again",
+          "manual": "Enter an address"
+        }
+      },
       "connect": {
         "title": "Log in to your switch",
         "description": "Use the same username and password you use for the switch's web page.",
         "data": {
           "address": "IP address",
-          "mac": "MAC address",
           "username": "Username",
           "password": "Password"
+        }
+      },
+      "mac": {
+        "title": "Provide the MAC address",
+        "description": "The switch at {address} didn't report its MAC address, so you need to provide it. Your other information is saved.",
+        "data": {
+          "mac": "MAC address"
         },
         "data_description": {
-          "mac": "You'll find this on the switch's label."
+          "mac": "This is shown on the switch's label."
         }
       }
     },
@@ -36,7 +50,7 @@
   "selector": {
     "switch": {
       "options": {
-        "manual": "Enter an address manually"
+        "manual": "Enter an address"
       }
     }
   },

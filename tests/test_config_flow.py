@@ -8,7 +8,16 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 
-from .conftest import DATA, MAC, EasySmartError, LoginError, SwitchTimeoutError, library
+from .conftest import (
+    DATA,
+    MAC,
+    EasySmartError,
+    LoginError,
+    Row,
+    SwitchTimeoutError,
+    answer_at,
+    library,
+)
 
 DOMAIN = "tplink_easy_smart_udp"
 TABLES = [
@@ -44,6 +53,18 @@ async def start(hass: HomeAssistant) -> dict:
     )
 
 
+async def choose(hass: HomeAssistant, flow: dict, step: str) -> dict:
+    """Pick one of the options after a search without results."""
+    return await hass.config_entries.flow.async_configure(
+        flow["flow_id"], {"next_step_id": step}
+    )
+
+
+async def start_manual(hass: HomeAssistant) -> dict:
+    """Get to the form that asks for an address."""
+    return await choose(hass, await start(hass), "manual")
+
+
 async def test_discovered_switch_finds_its_login_method(
     hass: HomeAssistant, switch: Mock
 ) -> None:
@@ -75,8 +96,9 @@ async def test_manual_switch_after_an_error(
     hass: HomeAssistant, switch: Mock, error: Exception, expected: str
 ) -> None:
     """The form comes back with the error and can be sent again."""
-    flow = await start(hass)
-    data = LOGIN | {"address": "192.0.2.10", "mac": "02-00-00-00-00-02"}
+    library.discover.side_effect = answer_at("192.0.2.10")
+    flow = await start_manual(hass)
+    data = LOGIN | {"address": "192.0.2.10"}
     switch.check_login.side_effect = error
     result = await submit(hass, flow, data)
     assert result["errors"] == {"base": expected}
@@ -85,6 +107,58 @@ async def test_manual_switch_after_an_error(
     result = await submit(hass, flow, data)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == DATA | {"tables": TABLES}
+
+
+async def test_an_empty_search_can_be_repeated(
+    hass: HomeAssistant, switch: Mock
+) -> None:
+    """The choice comes back until a switch answers."""
+    flow = await start(hass)
+    assert flow["type"] is FlowResultType.MENU
+    assert flow["step_id"] == "not_found"
+    flow = await choose(hass, flow, "user")
+    assert flow["type"] is FlowResultType.MENU
+    library.discover.return_value = [switch.read.return_value.info]
+    flow = await choose(hass, flow, "user")
+    assert flow["step_id"] == "user"
+    flow = await submit(hass, flow, {"switch": f"192.0.2.10 {MAC}"})
+    result = await submit(hass, flow, LOGIN)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
+async def test_an_address_can_be_entered_when_others_were_found(
+    hass: HomeAssistant, switch: Mock
+) -> None:
+    """The list of switches leads to the same form."""
+    library.discover.return_value = [switch.read.return_value.info]
+    flow = await submit(hass, await start(hass), {"switch": "manual"})
+    assert list(flow["data_schema"].schema) == ["address", "username", "password"]
+
+
+@pytest.mark.parametrize("other", ["192.0.2.11", None])
+async def test_the_mac_address_is_asked_for_when_the_switch_does_not_tell(
+    hass: HomeAssistant, switch: Mock, other: str | None
+) -> None:
+    """Everything typed before is kept, and replies from others do not count."""
+    flow = await start_manual(hass)
+    if other:
+        library.discover.return_value = [Row(mac="02:00:00:00:00:04", address=other)]
+    else:
+        library.discover.side_effect = EasySmartError("busy")
+    flow = await submit(hass, flow, LOGIN | {"address": "192.0.2.10"})
+    assert flow["step_id"] == "mac"
+    assert list(flow["data_schema"].schema) == ["mac"]
+    result = await submit(hass, flow, {"mac": "02-00-00-00-00-02"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"] == DATA | {"tables": TABLES}
+
+
+async def test_an_address_that_is_not_one(hass: HomeAssistant, switch: Mock) -> None:
+    """The form comes back without asking for a MAC address."""
+    flow = await start_manual(hass)
+    result = await submit(hass, flow, LOGIN | {"address": "192.0.2"})
+    assert result["step_id"] == "connect"
+    assert result["errors"] == {"base": "cannot_connect"}
 
 
 async def test_a_failed_read_is_not_a_wrong_password(
@@ -98,8 +172,9 @@ async def test_a_failed_read_is_not_a_wrong_password(
         SwitchTimeoutError(),
     ]
     switch.read.side_effect = SwitchTimeoutError("no answer")
-    flow = await start(hass)
-    data = LOGIN | {"address": "192.0.2.10", "mac": MAC}
+    library.discover.side_effect = answer_at("192.0.2.10")
+    flow = await start_manual(hass)
+    data = LOGIN | {"address": "192.0.2.10"}
     result = await submit(hass, flow, data)
     assert result["errors"] == {"base": "cannot_connect"}
     assert result["description_placeholders"] == {"error": "no answer"}
@@ -107,8 +182,9 @@ async def test_a_failed_read_is_not_a_wrong_password(
 
 async def test_a_switch_is_added_once(hass: HomeAssistant, entry) -> None:
     """A second entry for a switch is refused."""
-    flow = await start(hass)
-    data = LOGIN | {"address": "192.0.2.11", "mac": MAC}
+    flow = await start_manual(hass)
+    library.discover.return_value = [Row(mac=MAC, address="192.0.2.11")]
+    data = LOGIN | {"address": "192.0.2.11"}
     result = await submit(hass, flow, data)
     assert result["reason"] == "already_configured"
 

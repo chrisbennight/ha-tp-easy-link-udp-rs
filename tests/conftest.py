@@ -56,6 +56,15 @@ sys.modules[library.__name__] = library
 from custom_components.tplink_easy_smart_udp import connection  # noqa: E402
 
 
+def answer_at(*addresses: str):
+    """Return a search in which a switch only answers requests to these."""
+
+    def discover(interface, interface_mac, key, target, *, window):
+        return [Row(mac=MAC, address="192.0.2.10")] if target in addresses else []
+
+    return discover
+
+
 def make_snapshot(poe: bool = True) -> Row:
     """Return a switch with two ports, the first with PoE if asked for."""
     snapshot = Row(
@@ -124,7 +133,7 @@ def make_snapshot(poe: bool = True) -> Row:
 def _setup(enable_custom_integrations):
     """Load this integration, on a host with one network adapter."""
     adapter = connection.Interface(
-        IPv4Interface("192.0.2.1/24"), "02:00:00:00:00:01", True
+        IPv4Interface("192.0.2.1/24"), "02:00:00:00:00:01", True, True
     )
 
     async def interfaces(hass: HomeAssistant) -> list[connection.Interface]:
