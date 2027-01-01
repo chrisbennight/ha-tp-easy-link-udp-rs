@@ -28,7 +28,12 @@ class EasySmartSensorDescription(EasySmartDescription, SensorEntityDescription):
 
 
 def _measurement(
-    key: str, table: str, field: str, device_class: SensorDeviceClass, unit: str
+    key: str,
+    table: str,
+    field: str,
+    device_class: SensorDeviceClass,
+    unit: str,
+    decimals: int,
 ) -> EasySmartSensorDescription:
     return EasySmartSensorDescription(
         key=key,
@@ -37,10 +42,12 @@ def _measurement(
         device_class=device_class,
         native_unit_of_measurement=unit,
         state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=decimals,
     )
 
 
-POWER = (SensorDeviceClass.POWER, UnitOfPower.WATT)
+# The last item is the number of decimals the switch reports.
+POWER = (SensorDeviceClass.POWER, UnitOfPower.WATT, 1)
 
 SENSORS = (
     _measurement(
@@ -49,6 +56,7 @@ SENSORS = (
         "link_mbps",
         SensorDeviceClass.DATA_RATE,
         UnitOfDataRate.MEGABITS_PER_SECOND,
+        0,
     ),
     _measurement("poe_power", "poe_ports", "power_w", *POWER),
     _measurement(
@@ -57,6 +65,7 @@ SENSORS = (
         "voltage_v",
         SensorDeviceClass.VOLTAGE,
         UnitOfElectricPotential.VOLT,
+        1,
     ),
     _measurement(
         "poe_current",
@@ -64,6 +73,7 @@ SENSORS = (
         "current_ma",
         SensorDeviceClass.CURRENT,
         UnitOfElectricCurrent.MILLIAMPERE,
+        0,
     ),
     EasySmartSensorDescription(
         key="poe_class", table="poe_ports", field="device_class"

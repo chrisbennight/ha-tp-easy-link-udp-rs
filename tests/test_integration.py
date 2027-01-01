@@ -266,6 +266,42 @@ async def test_cable_test(hass: HomeAssistant, switch: Mock, entry) -> None:
     assert (result.state, result.attributes["distance"]) == ("open", 12)
 
 
+async def test_readings_show_the_decimals_the_switch_reports(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """An install from before gets them too, but a user's own choice stays."""
+    registry = er.async_get(hass)
+    decimals = {
+        "1_link_speed": 0,
+        "1_poe_power": 1,
+        "1_poe_voltage": 1,
+        "1_poe_current": 0,
+        "poe_used": 1,
+        "poe_remaining": 1,
+    }
+    ids = {key: entity_id(hass, "sensor", key) for key in decimals}
+
+    def shown() -> dict[str, int]:
+        return {
+            key: registry.async_get(name).options["sensor"][
+                "suggested_display_precision"
+            ]
+            for key, name in ids.items()
+        }
+
+    assert shown() == decimals
+    await hass.config_entries.async_unload(entry.entry_id)
+    for name in ids.values():
+        registry.async_update_entity_options(
+            name, "sensor", {"suggested_display_precision": 2, "display_precision": 3}
+        )
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert shown() == decimals
+    for name in ids.values():
+        assert registry.async_get(name).options["sensor"]["display_precision"] == 3
+
+
 async def test_options(hass: HomeAssistant, switch: Mock, entry) -> None:
     """The poll interval applies at once and is kept."""
     assert state(hass, "number", "power_cycle_wait") == "10"
