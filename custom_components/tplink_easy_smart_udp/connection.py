@@ -5,6 +5,7 @@ from functools import partial
 from ipaddress import IPv4Interface, ip_address
 import logging
 from pathlib import Path
+import re
 from typing import Any, NamedTuple
 
 from homeassistant.components import network
@@ -23,6 +24,8 @@ LOGIN_METHODS = (
     ("token", "fixed-short"),
     ("token", "fixed-long"),
 )
+
+MAC_ADDRESS = re.compile("[0-9a-f]{2}(:[0-9a-f]{2}){5}")
 
 OPTIONAL_TABLES = (
     "counters",
@@ -52,11 +55,13 @@ async def async_get_interfaces(hass: HomeAssistant) -> list[Interface]:
         return [
             Interface(
                 IPv4Interface(f"{ip['address']}/{ip['network_prefix']}"),
-                path.read_text().strip(),
+                mac,
                 adapter["enabled"],
             )
             for adapter in adapters
             if (path := Path(f"/sys/class/net/{adapter['name']}/address")).exists()
+            # Tunnels have an empty address, or one of another length.
+            and MAC_ADDRESS.fullmatch(mac := path.read_text().strip())
             for ip in adapter["ipv4"]
             if not ip_address(ip["address"]).is_loopback
         ]

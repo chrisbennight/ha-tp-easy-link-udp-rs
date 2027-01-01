@@ -5,7 +5,9 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.const import EntityCategory
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
+from .const import DOMAIN
 from .entity import EasySmartDescription, EasySmartEntity, platform_setup
 
 PARALLEL_UPDATES = 1
@@ -87,7 +89,15 @@ class EasySmartSwitch(EasySmartEntity, SwitchEntity):
         )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
-        await self.async_set(self.entity_description.on)
+        try:
+            await self.async_set(self.entity_description.on)
+        except HomeAssistantError as err:
+            # The library's name for auto-recovery without an address.
+            if "InvalidTarget" not in str(err.__cause__):
+                raise
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="recovery_needs_address"
+            ) from err
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         off = self.entity_description.off

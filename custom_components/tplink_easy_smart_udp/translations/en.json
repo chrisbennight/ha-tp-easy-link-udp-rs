@@ -223,6 +223,9 @@
     "switch_error": {
       "message": "The switch returned error code {status}. The username or password may be wrong, and the change may or may not have taken effect."
     },
+    "recovery_needs_address": {
+      "message": "Can't enable PoE auto-recovery until this port has an address to ping; set \"Auto-recovery address to ping\" first."
+    },
     "power_on_failed": {
       "message": "Couldn't turn PoE back on for port {port} after the power cycle, so it may still be off: {error}"
     }

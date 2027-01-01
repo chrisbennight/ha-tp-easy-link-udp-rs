@@ -1,14 +1,15 @@
 """Poll one switch and send its changes."""
 
 import asyncio
+from contextlib import suppress
 from datetime import timedelta
 from functools import partial
 import logging
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS, CONF_MAC
-from homeassistant.core import HomeAssistant
+from homeassistant.const import CONF_ADDRESS, CONF_MAC, EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import Event, HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.debounce import Debouncer
@@ -38,7 +39,7 @@ from .library import (
 
 _LOGGER = logging.getLogger(__name__)
 
-POWER_ON_ATTEMPTS = 5
+POWER_ON_SECONDS = 300
 POWER_ON_RETRY_SECONDS = 5
 
 type EasySmartConfigEntry = ConfigEntry[EasySmartCoordinator]
@@ -131,6 +132,9 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
                 return await self._async_call("read")
             except SwitchTimeoutError as err:
                 timeout = err
+        # One table that went silent fails the whole read. Opening the switch
+        # again next time finds out which tables still answer.
+        self._opened = False
         if not await self._async_follow():
             raise timeout
         return await self._async_open()
@@ -180,37 +184,63 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
             partial(getattr(self._switch, method), *args, **kwargs)
         )
 
+    async def _async_send(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        """Send a change or action.
+
+        A timeout means that the change itself was never sent, so it is safe to
+        make up for one lost packet.
+        """
+        try:
+            return await self._async_call(method, *args, **kwargs)
+        except SwitchTimeoutError:
+            return await self._async_call(method, *args, **kwargs)
+
     async def async_change(self, method: str, *args: Any, **kwargs: Any) -> Any:
         """Send one change or action, then read the result."""
         try:
-            return await self._async_call(method, *args, **kwargs)
-        except (EasySmartError, ValueError) as err:
+            return await self._async_send(method, *args, **kwargs)
+        except (EasySmartError, OSError, ValueError) as err:
             raise _error(err) from err
         finally:
             await self.async_request_refresh()
 
     async def async_power_cycle(self, port: int) -> None:
         """Turn PoE off and on again, even if the caller goes away."""
-        await asyncio.shield(
-            self.hass.async_create_task(
-                self._async_power_cycle(port), f"{DOMAIN} power cycle port {port}"
-            )
+        stopping = asyncio.Event()
+        cycle = self.hass.async_create_task(
+            self._async_power_cycle(port, stopping), f"{DOMAIN} power cycle port {port}"
         )
 
-    async def _async_power_cycle(self, port: int) -> None:
+        async def finish(_: Event) -> None:
+            # Home Assistant waits for this listener, but not for the cycle.
+            stopping.set()
+            await asyncio.wait([cycle])
+
+        unsubscribe = self.hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, finish)
+        cycle.add_done_callback(lambda _: unsubscribe())
+        await asyncio.shield(cycle)
+
+    async def _async_power_cycle(self, port: int, stopping: asyncio.Event) -> None:
         off_error = None
         try:
-            await self._async_call("set_poe_port", port, enabled=False)
-        except EasySmartError as err:
+            await self._async_send("set_poe_port", port, enabled=False)
+        except SwitchTimeoutError as err:
+            # Never sent, so there is nothing to turn on again.
+            raise _error(err) from err
+        except Exception as err:  # noqa: BLE001
             # The port may be off all the same.
             off_error = err
-        await asyncio.sleep(self.option(CONF_CYCLE_WAIT))
-        for attempt in range(1, POWER_ON_ATTEMPTS + 1):
+        with suppress(TimeoutError):
+            async with asyncio.timeout(self.option(CONF_CYCLE_WAIT)):
+                await stopping.wait()
+        # A switch that is restarting needs minutes before it answers again.
+        give_up = self.hass.loop.time() + POWER_ON_SECONDS
+        while True:
             try:
                 await self._async_call("set_poe_port", port, enabled=True)
                 break
-            except EasySmartError as err:
-                if attempt == POWER_ON_ATTEMPTS:
+            except Exception as err:
+                if self.hass.loop.time() >= give_up:
                     await self.async_request_refresh()
                     raise HomeAssistantError(
                         translation_domain=DOMAIN,

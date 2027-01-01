@@ -65,6 +65,15 @@ class EasySmartButton(EasySmartEntity, ButtonEntity):
 
     entity_description: EasySmartButtonDescription
 
+    @property
+    def available(self) -> bool:
+        """Accept a press at any time.
+
+        Home Assistant skips unavailable entities without saying so, and a
+        failed press raises an error.
+        """
+        return True
+
     async def async_press(self) -> None:
         await self.entity_description.press(self.coordinator, self.port)
 

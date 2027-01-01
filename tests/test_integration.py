@@ -2,13 +2,15 @@
 
 import asyncio
 from datetime import timedelta
-from unittest.mock import Mock, call, patch
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock, call, patch
 
 import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 
 from custom_components.tplink_easy_smart_udp import connection, coordinator
+from custom_components.tplink_easy_smart_udp.connection import async_get_interfaces
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -226,7 +228,8 @@ async def test_a_failed_change_says_what_is_known(
     with pytest.raises(kind) as raised:
         await act(hass, "switch", "1_port", "turn_off")
     assert raised.value.translation_key == key
-    assert switch.set_port.call_count == 1
+    # A timeout means that nothing was sent, so only that is tried again.
+    assert switch.set_port.call_count == (2 if key == "not_sent" else 1)
 
 
 async def test_one_lost_read_is_tried_again(
@@ -291,7 +294,10 @@ async def test_repeated_refusals_ask_for_the_login(
 def no_wait(hass: HomeAssistant, entry):
     """Shorten the waits of the power cycle."""
     hass.config_entries.async_update_entry(entry, options={"power_cycle_wait": 0})
-    with patch.object(coordinator, "POWER_ON_RETRY_SECONDS", 0):
+    with (
+        patch.object(coordinator, "POWER_ON_RETRY_SECONDS", 0),
+        patch.object(coordinator, "POWER_ON_SECONDS", 0.2),
+    ):
         yield
 
 
@@ -302,31 +308,50 @@ async def test_power_cycle(hass: HomeAssistant, switch: Mock, entry, no_wait) ->
     assert switch.mock_calls == [OFF, ON, call.read()]
 
 
+@pytest.mark.parametrize("error", [UnconfirmedError("u"), ValueError("v"), OSError()])
 async def test_power_cycle_goes_on_after_a_failed_off(
-    hass: HomeAssistant, switch: Mock, entry, no_wait
+    hass: HomeAssistant, switch: Mock, entry, no_wait, error
 ) -> None:
     """The port may be off all the same, so it is always turned on."""
-    switch.set_poe_port.side_effect = [UnconfirmedError("u"), None]
+    switch.set_poe_port.side_effect = [error, None]
     with pytest.raises(HomeAssistantError) as raised:
         await act(hass, "button", "1_power_cycle", "press")
-    assert raised.value.translation_key == "unconfirmed"
+    assert raised.value.__cause__ is error
     assert switch.set_poe_port.call_args == call(1, enabled=True)
 
 
 async def test_power_cycle_tries_to_turn_on_again(
     hass: HomeAssistant, switch: Mock, entry, no_wait
 ) -> None:
-    """One failure to turn on is not the end."""
-    switch.set_poe_port.side_effect = [None, SwitchTimeoutError(), None]
+    """No failure to turn on is the end, not even one from outside the library."""
+    errors = [SwitchTimeoutError(), ValueError("no such port"), OSError("busy")]
+    switch.set_poe_port.side_effect = [None, *errors, None]
     await act(hass, "button", "1_power_cycle", "press")
-    assert switch.set_poe_port.call_count == 3
+    assert switch.set_poe_port.mock_calls == [
+        call(1, enabled=False),
+        *[call(1, enabled=True)] * 4,
+    ]
+
+
+async def test_power_cycle_ends_when_off_was_never_sent(
+    hass: HomeAssistant, switch: Mock, entry, no_wait
+) -> None:
+    """An unreachable switch gives an error at once."""
+    switch.set_poe_port.side_effect = SwitchTimeoutError("t")
+    with pytest.raises(HomeAssistantError) as raised:
+        await act(hass, "button", "1_power_cycle", "press")
+    assert raised.value.translation_key == "not_sent"
+    assert switch.set_poe_port.mock_calls == [call(1, enabled=False)] * 2
 
 
 async def test_power_cycle_says_when_power_stays_off(
     hass: HomeAssistant, switch: Mock, entry, no_wait
 ) -> None:
     """The error names the port when every attempt fails."""
-    switch.set_poe_port.side_effect = [None] + [SwitchTimeoutError("t")] * 5
+    fail = Mock(side_effect=SwitchTimeoutError("t"))
+    switch.set_poe_port.side_effect = lambda port, *, enabled: (
+        fail() if enabled else None
+    )
     reading = make_snapshot()
     reading.poe_ports[0].enabled = False
     switch.read.return_value = reading
@@ -349,6 +374,97 @@ async def test_power_cycle_outlives_its_caller(
     caller.cancel()
     await asyncio.sleep(1.2)
     assert switch.set_poe_port.mock_calls[-1] == call(1, enabled=True)
+
+
+async def test_stopping_ends_the_wait_and_turns_power_on(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """Home Assistant does not stop while a power cycle holds a port off."""
+    hass.config_entries.async_update_entry(entry, options={"power_cycle_wait": 60})
+    caller = asyncio.create_task(entry.runtime_data.async_power_cycle(1))
+    await asyncio.sleep(0.1)
+    assert switch.set_poe_port.mock_calls == [call(1, enabled=False)]
+    async with asyncio.timeout(5):
+        await hass.async_stop(force=True)
+    assert switch.set_poe_port.mock_calls[-1] == call(1, enabled=True)
+    await caller
+
+
+@pytest.mark.parametrize("action", ["async_reload", "async_remove"])
+async def test_power_cycle_outlives_its_entry(
+    hass: HomeAssistant, switch: Mock, entry, action
+) -> None:
+    """A reload or removal during the wait does not leave the port off."""
+    hass.config_entries.async_update_entry(entry, options={"power_cycle_wait": 1})
+    caller = asyncio.create_task(entry.runtime_data.async_power_cycle(1))
+    await asyncio.sleep(0.1)
+    await getattr(hass.config_entries, action)(entry.entry_id)
+    assert switch.set_poe_port.mock_calls == [call(1, enabled=False)]
+    await caller
+    assert switch.set_poe_port.mock_calls[-1] == call(1, enabled=True)
+
+
+async def test_a_table_that_goes_silent_leaves_the_others_working(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """The switch is opened again after a failed poll."""
+    switch.read.side_effect = SwitchTimeoutError()
+    await poll(hass)
+    assert state(hass, "switch", "1_port") == "unavailable"
+    # A newly opened switch leaves out the tables that do not answer.
+    fresh = Mock()
+    fresh.read.return_value = make_snapshot(poe=False)
+    library.Switch.return_value = fresh
+    await poll(hass)
+    assert state(hass, "switch", "1_port") == "on"
+    assert state(hass, "switch", "1_poe") == "unknown"
+
+
+async def test_a_press_during_an_outage_gives_an_error(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """Home Assistant would skip an unavailable button without a word."""
+    switch.read.side_effect = SwitchTimeoutError()
+    await poll(hass)
+    switch.restart.side_effect = SwitchTimeoutError()
+    with pytest.raises(HomeAssistantError) as raised:
+        await act(hass, "button", "restart", "press")
+    assert raised.value.translation_key == "not_sent"
+
+
+async def test_recovery_without_an_address_says_so(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """The library only gives the name of the setting."""
+    switch.set_poe_recovery_port.side_effect = ValueError("(InvalidTarget)")
+    with pytest.raises(ServiceValidationError) as raised:
+        await act(hass, "switch", "1_port_recovery", "turn_on")
+    assert raised.value.translation_key == "recovery_needs_address"
+
+
+async def test_an_adapter_without_a_mac_address_is_skipped(
+    hass: HomeAssistant, tmp_path: Path
+) -> None:
+    """The library only takes MAC addresses of six bytes."""
+    macs = {"tun0": "", "ip6": "00:" * 15 + "00", "eth0": "02:00:00:00:00:01"}
+    adapters = []
+    for name, mac in macs.items():
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "address").write_text(f"{mac}\n")
+        ip = {"address": "192.0.2.1", "network_prefix": 24}
+        adapters.append({"name": name, "default": False, "enabled": True, "ipv4": [ip]})
+    with (
+        patch.object(
+            connection.network, "async_get_adapters", AsyncMock(return_value=adapters)
+        ),
+        patch.object(
+            connection,
+            "Path",
+            lambda path: tmp_path / path.removeprefix("/sys/class/net/"),
+        ),
+    ):
+        found = await async_get_interfaces(hass)
+    assert [interface.mac for interface in found] == ["02:00:00:00:00:01"]
 
 
 async def test_diagnostics_hold_no_credentials_or_mac(

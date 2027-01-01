@@ -33,7 +33,7 @@ Next, go to **Settings > Devices & services**, select **Add integration**, and s
 
 ## A few notes
 
-- PoE control over UDP has not been confirmed on a physical switch yet.
+- Testing of this integration so far has only used simulated switches, not physical ones, and PoE control over UDP specifically hasn't been verified on a physical switch.
 - Traffic is counted in packets—the switch does not report Mbps.
 
 Under the hood, the protocol work is handled by [tplink-easy-smart-rs](https://github.com/chrisbennight/tplink-easy-smart-rs), which comes bundled with every release.
