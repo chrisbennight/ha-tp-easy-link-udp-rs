@@ -11,6 +11,10 @@ name=tplink-easy-smart-udp-test
 rm -rf "$config"
 mkdir -p "$config/.storage" "$config/custom_components/tplink_easy_smart_udp"
 unzip -q "$root/tplink_easy_smart_udp.zip" -d "$config/custom_components/tplink_easy_smart_udp"
+# Outside Home Assistant first, where no other package has loaded a library
+# that the bundled one needs.
+docker run --rm --entrypoint python3 -v "$config:/config" "$image" \
+  /config/custom_components/tplink_easy_smart_udp/library.py
 printf 'homeassistant:\n  debug: true\nlogger:\n  default: info\n' >"$config/configuration.yaml"
 cat >"$config/.storage/core.config_entries" <<'JSON'
 {"version": 1, "minor_version": 1, "key": "core.config_entries", "data": {"entries": [{

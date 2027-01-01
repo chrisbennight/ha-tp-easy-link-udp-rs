@@ -10,6 +10,7 @@ _spec = spec_from_file_location("tplink_easy_smart", _path)
 _library = module_from_spec(_spec)
 _spec.loader.exec_module(_library)
 
+CableResult = _library.CableResult
 EasySmartError = _library.EasySmartError
 LoginError = _library.LoginError
 SwitchTimeoutError = _library.SwitchTimeoutError

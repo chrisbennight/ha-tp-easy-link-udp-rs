@@ -1,51 +1,119 @@
 """Poll one switch and send its changes."""
 
+import asyncio
+from datetime import timedelta
 from functools import partial
 import logging
-from typing import override
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_ADDRESS, CONF_MAC
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers.debounce import Debouncer
 from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.update_coordinator import (
     DataUpdateCoordinator,
     UpdateFailed,
     UpdateFailedUnreachable,
 )
-from datetime import timedelta
 
 from .connection import async_discover, async_open_switch
-from .const import DOMAIN
-from .library import EasySmartError, LoginError, Snapshot, Switch, SwitchTimeoutError
+from .const import (
+    CONF_CYCLE_WAIT,
+    CONF_POLL_INTERVAL,
+    CONF_TABLES,
+    DEFAULT_OPTIONS,
+    DOMAIN,
+)
+from .library import (
+    CableResult,
+    EasySmartError,
+    LoginError,
+    Snapshot,
+    Switch,
+    SwitchTimeoutError,
+    UnconfirmedError,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
+OPTIONAL_TABLES = (
+    "counters",
+    "led",
+    "poe_budget",
+    "poe_extended",
+    "poe_ports",
+    "poe_recovery_ports",
+)
+POWER_ON_ATTEMPTS = 5
+POWER_ON_RETRY_SECONDS = 5
+
 type EasySmartConfigEntry = ConfigEntry[EasySmartCoordinator]
+
+
+def _error(err: Exception) -> HomeAssistantError:
+    """Explain a failed change."""
+    kind: type[HomeAssistantError] = HomeAssistantError
+    key = "failed"
+    if isinstance(err, ValueError):
+        kind = ServiceValidationError
+    elif isinstance(err, SwitchTimeoutError):
+        key = "not_sent"
+    elif isinstance(err, LoginError):
+        key = "login_refused"
+    elif isinstance(err, UnconfirmedError):
+        key = "unconfirmed" if err.status is None else "switch_error"
+    return kind(
+        translation_domain=DOMAIN,
+        translation_key=key,
+        translation_placeholders={
+            "error": str(err),
+            "status": str(getattr(err, "status", "")),
+        },
+    )
 
 
 class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
     """The only user of one switch."""
 
     config_entry: EasySmartConfigEntry
-    switch: Switch
 
     def __init__(self, hass: HomeAssistant, entry: EasySmartConfigEntry) -> None:
-        """Initialize the coordinator."""
         super().__init__(
             hass,
             _LOGGER,
             name=entry.title,
             config_entry=entry,
-            update_interval=timedelta(seconds=30),
+            request_refresh_debouncer=Debouncer(
+                hass, _LOGGER, cooldown=1, immediate=True
+            ),
         )
+        self.device_id = ""
+        self.cable_results: dict[int, CableResult] = {}
+        self._switch: Switch | None = None
         self._refusals = 0
+        self.apply_poll_interval()
 
-    @override
+    def option(self, key: str) -> int:
+        """Return a setting of the integration itself."""
+        return self.config_entry.options.get(key, DEFAULT_OPTIONS[key])
+
+    def apply_poll_interval(self) -> None:
+        """Use the chosen poll interval from the next poll on."""
+        self.update_interval = timedelta(seconds=self.option(CONF_POLL_INTERVAL))
+
+    def rows(self, table: str) -> dict[int | None, Any]:
+        """Return a table by port. Values of the switch itself are under None."""
+        value = getattr(self.data, table)
+        if value is None or isinstance(value, dict):
+            return value or {}
+        if isinstance(value, list):
+            return {row.port: row for row in value}
+        return {None: value}
+
     async def _async_update_data(self) -> Snapshot:
         try:
-            if self.data is None:
-                self.switch = await async_open_switch(self.hass, self.config_entry.data)
             snapshot = await self._async_read()
         except LoginError as err:
             # A switch can refuse a login for reasons other than the password.
@@ -63,15 +131,32 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
 
     async def _async_read(self) -> Snapshot:
         """Read, allowing for one lost packet and a changed address."""
-        try:
-            return await self.hass.async_add_executor_job(self.switch.read)
-        except SwitchTimeoutError:
+        for _ in range(2):
             try:
-                return await self.hass.async_add_executor_job(self.switch.read)
-            except SwitchTimeoutError:
-                if not await self._async_follow():
-                    raise
-        return await self.hass.async_add_executor_job(self.switch.read)
+                if self._switch is None:
+                    return await self._async_open()
+                return await self._async_call("read")
+            except SwitchTimeoutError as err:
+                timeout = err
+        if not await self._async_follow():
+            raise timeout
+        return await self._async_open()
+
+    async def _async_open(self) -> Snapshot:
+        """Open the switch and look for its tables.
+
+        The library remembers a table that stayed silent as missing, so look
+        again when one that answered before is not there.
+        """
+        known = set(self.config_entry.data.get(CONF_TABLES, ()))
+        for _ in range(2):
+            self._switch = await async_open_switch(self.hass, self.config_entry.data)
+            snapshot = await self._async_call("read")
+            found = {t for t in OPTIONAL_TABLES if getattr(snapshot, t) is not None}
+            if known <= found:
+                break
+        self._update_entry({CONF_TABLES: sorted(known | found)})
+        return snapshot
 
     async def _async_follow(self) -> bool:
         """Look for the switch at a new address."""
@@ -81,10 +166,58 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
                 format_mac(info.mac) == data[CONF_MAC]
                 and info.address != data[CONF_ADDRESS]
             ):
-                data = {**data, CONF_ADDRESS: info.address}
-                self.hass.config_entries.async_update_entry(
-                    self.config_entry, data=data
-                )
-                self.switch = await async_open_switch(self.hass, data)
+                self._update_entry({CONF_ADDRESS: info.address})
                 return True
         return False
+
+    def _update_entry(self, changes: dict[str, Any]) -> None:
+        self.hass.config_entries.async_update_entry(
+            self.config_entry, data={**self.config_entry.data, **changes}
+        )
+
+    async def _async_call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        """Call the library, which blocks."""
+        return await self.hass.async_add_executor_job(
+            partial(getattr(self._switch, method), *args, **kwargs)
+        )
+
+    async def async_change(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        """Send one change or action, then read the result."""
+        try:
+            return await self._async_call(method, *args, **kwargs)
+        except (EasySmartError, ValueError) as err:
+            raise _error(err) from err
+        finally:
+            await self.async_request_refresh()
+
+    async def async_power_cycle(self, port: int) -> None:
+        """Turn PoE off and on again, even if the caller goes away."""
+        await asyncio.shield(
+            self.hass.async_create_task(
+                self._async_power_cycle(port), f"{DOMAIN} power cycle port {port}"
+            )
+        )
+
+    async def _async_power_cycle(self, port: int) -> None:
+        off_error = None
+        try:
+            await self._async_call("set_poe_port", port, enabled=False)
+        except EasySmartError as err:
+            # The port may be off all the same.
+            off_error = err
+        await asyncio.sleep(self.option(CONF_CYCLE_WAIT))
+        for attempt in range(1, POWER_ON_ATTEMPTS + 1):
+            try:
+                await self._async_call("set_poe_port", port, enabled=True)
+                break
+            except EasySmartError as err:
+                if attempt == POWER_ON_ATTEMPTS:
+                    raise HomeAssistantError(
+                        translation_domain=DOMAIN,
+                        translation_key="power_on_failed",
+                        translation_placeholders={"port": str(port), "error": str(err)},
+                    ) from err
+                await asyncio.sleep(POWER_ON_RETRY_SECONDS)
+        await self.async_request_refresh()
+        if off_error:
+            raise _error(off_error) from off_error

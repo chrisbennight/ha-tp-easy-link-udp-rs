@@ -1,0 +1,230 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Pick a switch",
+        "description": "These switches were found on your network.",
+        "data": {
+          "switch": "Switch"
+        }
+      },
+      "connect": {
+        "title": "Log in to your switch",
+        "description": "Use the same username and password you use for the switch's web page.",
+        "data": {
+          "address": "IP address",
+          "mac": "MAC address",
+          "username": "Username",
+          "password": "Password"
+        },
+        "data_description": {
+          "mac": "You'll find this on the switch's label."
+        }
+      }
+    },
+    "progress": {
+      "login": "Connecting to the switch. This may take up to a minute."
+    },
+    "error": {
+      "invalid_auth": "The switch didn't accept that username and password.",
+      "cannot_connect": "Couldn't connect to the switch: {error}"
+    },
+    "abort": {
+      "already_configured": "You've already set up this switch."
+    }
+  },
+  "selector": {
+    "switch": {
+      "options": {
+        "manual": "Enter an address manually"
+      }
+    }
+  },
+  "device": {
+    "port": {
+      "name": "Port {port}"
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "link": {
+        "name": "Link"
+      }
+    },
+    "button": {
+      "power_cycle": {
+        "name": "Power cycle PoE"
+      },
+      "cable_test": {
+        "name": "Test cable"
+      },
+      "restart": {
+        "name": "Restart"
+      },
+      "clear_counters": {
+        "name": "Reset packet counters"
+      }
+    },
+    "number": {
+      "poe_limit": {
+        "name": "PoE power limit"
+      },
+      "recovery_startup": {
+        "name": "Auto-recovery startup wait"
+      },
+      "recovery_interval": {
+        "name": "Auto-recovery time between pings"
+      },
+      "recovery_failures": {
+        "name": "Auto-recovery failed ping limit"
+      },
+      "recovery_break": {
+        "name": "Auto-recovery power-off time"
+      },
+      "poe_budget": {
+        "name": "Total PoE power budget"
+      },
+      "poll_interval": {
+        "name": "Refresh interval"
+      },
+      "power_cycle_wait": {
+        "name": "PoE power cycle wait time"
+      }
+    },
+    "select": {
+      "speed": {
+        "name": "Speed",
+        "state": {
+          "auto": "Automatic",
+          "10-half": "10 Mbps half duplex",
+          "10-full": "10 Mbps full duplex",
+          "100-half": "100 Mbps half duplex",
+          "100-full": "100 Mbps full duplex",
+          "1000-full": "1000 Mbps full duplex"
+        }
+      },
+      "poe_priority": {
+        "name": "PoE priority",
+        "state": {
+          "high": "High",
+          "middle": "Medium",
+          "low": "Low"
+        }
+      }
+    },
+    "sensor": {
+      "link_speed": {
+        "name": "Link speed"
+      },
+      "poe_power": {
+        "name": "PoE power"
+      },
+      "poe_voltage": {
+        "name": "PoE voltage"
+      },
+      "poe_current": {
+        "name": "PoE current"
+      },
+      "poe_class": {
+        "name": "PoE class"
+      },
+      "poe_status": {
+        "name": "PoE status",
+        "state": {
+          "off": "Off",
+          "starting": "Starting",
+          "supplying": "Delivering power",
+          "overload": "Overloaded",
+          "short-circuit": "Short circuit",
+          "nonstandard-device": "Non-standard device",
+          "high-voltage": "Voltage too high",
+          "low-voltage": "Voltage too low",
+          "hardware-fault": "Hardware error",
+          "overtemperature": "Too hot"
+        }
+      },
+      "poe_used": {
+        "name": "PoE power in use"
+      },
+      "poe_remaining": {
+        "name": "PoE power available"
+      },
+      "packets_tx_good": {
+        "name": "Good packets sent"
+      },
+      "packets_tx_bad": {
+        "name": "Bad packets sent"
+      },
+      "packets_rx_good": {
+        "name": "Good packets received"
+      },
+      "packets_rx_bad": {
+        "name": "Bad packets received"
+      },
+      "cable_result": {
+        "name": "Cable test result",
+        "state": {
+          "no-result": "No result",
+          "normal": "Normal",
+          "open": "Open circuit",
+          "short": "Short circuit",
+          "open-and-short": "Open and short circuit",
+          "cross-cable": "Crossed cable"
+        },
+        "state_attributes": {
+          "distance": {
+            "name": "Distance (unknown unit)"
+          }
+        }
+      }
+    },
+    "switch": {
+      "poe": {
+        "name": "PoE"
+      },
+      "flow_control": {
+        "name": "Flow control"
+      },
+      "automatic_power_limit": {
+        "name": "Automatic PoE power limit"
+      },
+      "extended_range": {
+        "name": "Extended range"
+      },
+      "port_recovery": {
+        "name": "PoE auto-recovery"
+      },
+      "recovery": {
+        "name": "PoE auto-recovery"
+      },
+      "led": {
+        "name": "LEDs"
+      }
+    },
+    "text": {
+      "recovery_target": {
+        "name": "Auto-recovery address to ping"
+      }
+    }
+  },
+  "exceptions": {
+    "failed": {
+      "message": "Couldn't apply the change: {error}"
+    },
+    "not_sent": {
+      "message": "The switch didn't respond, so the change wasn't sent."
+    },
+    "login_refused": {
+      "message": "The switch didn't accept the login: {error}"
+    },
+    "unconfirmed": {
+      "message": "The change was sent, but the switch didn't confirm it. It may or may not have taken effect. {error}"
+    },
+    "switch_error": {
+      "message": "The switch returned error code {status}. The username or password may be wrong, and the change may or may not have taken effect."
+    },
+    "power_on_failed": {
+      "message": "Couldn't turn PoE back on for port {port} after the power cycle, so it may still be off: {error}"
+    }
+  }
+}

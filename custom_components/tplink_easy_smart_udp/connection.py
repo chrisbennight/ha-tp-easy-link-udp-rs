@@ -1,5 +1,6 @@
 """Open switches and find them on the network."""
 
+from collections.abc import Mapping
 from functools import partial
 from ipaddress import IPv4Interface, ip_address
 from pathlib import Path
@@ -10,7 +11,15 @@ from homeassistant.const import CONF_ADDRESS, CONF_MAC, CONF_PASSWORD, CONF_USER
 from homeassistant.core import HomeAssistant
 
 from .const import CONF_OFFER, CONF_SESSION, PROTOCOL_KEY
-from .library import EasySmartError, Switch, SwitchInfo, discover
+from .library import EasySmartError, LoginError, Snapshot, Switch, SwitchInfo, discover
+
+# Firmware does not say which login it expects, so setup tries these in turn.
+LOGIN_METHODS = (
+    ("static", None),
+    ("tokenless", "fixed-short"),
+    ("token", "fixed-short"),
+    ("token", "fixed-long"),
+)
 
 
 class Interface(NamedTuple):
@@ -43,7 +52,7 @@ async def async_get_interfaces(hass: HomeAssistant) -> list[Interface]:
     return await hass.async_add_executor_job(read)
 
 
-async def async_open_switch(hass: HomeAssistant, data: dict[str, Any]) -> Switch:
+async def async_open_switch(hass: HomeAssistant, data: Mapping[str, Any]) -> Switch:
     """Prepare a switch on the adapter that shares its network."""
     interfaces = await async_get_interfaces(hass)
     if not interfaces:
@@ -81,3 +90,21 @@ async def async_discover(
                 )
             )
     return found
+
+
+async def async_log_in(
+    hass: HomeAssistant, data: Mapping[str, Any]
+) -> tuple[dict[str, Any], Snapshot]:
+    """Find the login method that works and return it with a first read."""
+    failure: EasySmartError | None = None
+    for session, offer in LOGIN_METHODS:
+        candidate = {**data, CONF_SESSION: session, CONF_OFFER: offer}
+        try:
+            switch = await async_open_switch(hass, candidate)
+            await hass.async_add_executor_job(switch.check_login)
+            return candidate, await hass.async_add_executor_job(switch.read)
+        except EasySmartError as err:
+            # A refusal says more than the silence of the other methods.
+            if not isinstance(failure, LoginError):
+                failure = err
+    raise failure

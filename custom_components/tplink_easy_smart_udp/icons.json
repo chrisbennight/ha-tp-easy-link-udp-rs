@@ -1,0 +1,43 @@
+{
+  "entity": {
+    "button": {
+      "cable_test": { "default": "mdi:cable-data" },
+      "clear_counters": { "default": "mdi:counter" },
+      "power_cycle": { "default": "mdi:power-cycle" }
+    },
+    "number": {
+      "poll_interval": { "default": "mdi:update" },
+      "power_cycle_wait": { "default": "mdi:timer-outline" },
+      "recovery_break": { "default": "mdi:timer-off-outline" },
+      "recovery_failures": { "default": "mdi:lan-disconnect" },
+      "recovery_interval": { "default": "mdi:timer-sync-outline" },
+      "recovery_startup": { "default": "mdi:timer-play-outline" }
+    },
+    "select": {
+      "poe_priority": { "default": "mdi:priority-high" },
+      "speed": { "default": "mdi:speedometer" }
+    },
+    "sensor": {
+      "cable_result": { "default": "mdi:cable-data" },
+      "packets_rx_bad": { "default": "mdi:download-off" },
+      "packets_rx_good": { "default": "mdi:download" },
+      "packets_tx_bad": { "default": "mdi:upload-off" },
+      "packets_tx_good": { "default": "mdi:upload" },
+      "poe_class": { "default": "mdi:ethernet-cable" },
+      "poe_status": { "default": "mdi:power-plug" }
+    },
+    "switch": {
+      "automatic_power_limit": { "default": "mdi:flash-auto" },
+      "extended_range": { "default": "mdi:arrow-expand-horizontal" },
+      "flow_control": { "default": "mdi:waves-arrow-right" },
+      "led": { "default": "mdi:led-on" },
+      "poe": { "default": "mdi:power-plug" },
+      "port": { "default": "mdi:ethernet" },
+      "port_recovery": { "default": "mdi:restart-alert" },
+      "recovery": { "default": "mdi:restart-alert" }
+    },
+    "text": {
+      "recovery_target": { "default": "mdi:target" }
+    }
+  }
+}

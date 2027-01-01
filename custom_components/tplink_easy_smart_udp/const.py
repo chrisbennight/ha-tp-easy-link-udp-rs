@@ -2,8 +2,14 @@
 
 DOMAIN = "tplink_easy_smart_udp"
 
+CONF_CYCLE_WAIT = "power_cycle_wait"
 CONF_OFFER = "offer"
+CONF_POLL_INTERVAL = "poll_interval"
 CONF_SESSION = "session"
+CONF_TABLES = "tables"
+
+# Seconds.
+DEFAULT_OPTIONS = {CONF_CYCLE_WAIT: 10, CONF_POLL_INTERVAL: 30}
 
 # The protocol key TP-Link ships in every switch and in its own utility, as
 # published by https://github.com/davidlukac/escp-go/blob/b1cdc4aefc0262572bda1e894aec94c850627653/internal/wire/crypto.go
