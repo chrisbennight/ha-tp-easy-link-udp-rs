@@ -1,0 +1,6 @@
+{
+  "name": "TP-Link Easy Smart (UDP)",
+  "homeassistant": "2026.12.0",
+  "zip_release": true,
+  "filename": "tplink_easy_smart_udp.zip"
+}
