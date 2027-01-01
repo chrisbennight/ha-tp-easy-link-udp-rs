@@ -128,13 +128,6 @@ async def test_entities_follow_the_reported_tables(
             call.set_poe_extended(1, enabled=True),
         ),
         (
-            "switch",
-            "1_automatic_power_limit",
-            "turn_off",
-            {},
-            call.set_poe_port(1, limit_w=30.0),
-        ),
-        (
             "number",
             "1_poe_limit",
             "set_value",
@@ -182,15 +175,16 @@ async def test_a_change_is_sent_once_and_read_back(
     assert switch.mock_calls == [expected, call.read()]
 
 
-async def test_turning_off_automatic_keeps_a_limit(
+async def test_turning_off_automatic_keeps_a_limit_set_just_before(
     hass: HomeAssistant, switch: Mock, entry
 ) -> None:
-    """A port that has a limit in watts already keeps it."""
+    """The port is read first, as the last poll can be out of date."""
+    assert state(hass, "switch", "1_automatic_power_limit") == "on"
+    switch.read.return_value = make_snapshot()
     switch.read.return_value.poe_ports[0].limit_w = 7.5
-    await poll(hass)
-    assert state(hass, "number", "1_poe_limit") == "7.5"
     await act(hass, "switch", "1_automatic_power_limit", "turn_off")
     switch.set_poe_port.assert_not_called()
+    assert state(hass, "number", "1_poe_limit") == "7.5"
 
 
 @pytest.mark.parametrize("found", [7.5, "auto", None])

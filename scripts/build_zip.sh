@@ -2,7 +2,7 @@
 # Build the release ZIP from the repository and the pinned library release.
 set -eu
 
-release=${1:-https://github.com/chrisbennight/tplink-easy-smart-rs/releases/download/v0.2.0}
+release=${1:-https://github.com/chrisbennight/tplink-easy-smart-rs/releases/download/v0.2.1}
 root=$(cd "$(dirname "$0")/.." && pwd)
 build=$root/build
 integration=$build/tplink_easy_smart_udp
@@ -23,12 +23,13 @@ for target in x86_64:musllinux:musl aarch64:musllinux:musl \
   cpu=${target%%:*} libc=${target##*:} policy=${target#*:}
   unzip -p ./*"${policy%:*}"*"$cpu.whl" '*.abi3.so' >"$integration/lib/$cpu-linux-$libc.so"
 done
-# The musl builds look for their copy of libgcc in ../tplink_easy_smart.libs.
-for wheel in ./*musllinux*.whl; do
-  unzip -qo "$wheel" 'tplink_easy_smart.libs/*' -d "$integration"
+# The musl wheels have the most license files. Stop if another wheel has one that
+# is missing here or differs.
+unzip -qj ./*musllinux*x86_64.whl '*/licenses/*' -d "$integration/lib"
+for wheel in ./*.whl; do
+  unzip -qj "$wheel" '*/licenses/*' -d "$wheel.licenses"
+  for file in "$wheel.licenses"/*; do cmp "$file" "$integration/lib/${file##*/}"; done
 done
-# The licenses are the same in every wheel.
-unzip -qjo ./*musllinux*x86_64.whl '*/licenses/*' -d "$integration/lib"
 
 cd "$integration"
 rm -f "$root/tplink_easy_smart_udp.zip"

@@ -101,10 +101,10 @@ class EasySmartSwitch(EasySmartEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         off = self.entity_description.off
-        if off is not False and self.is_on is None:
-            # Without the present limit, this could replace a lower one.
+        if off is not False:
+            # Another change may have set a lower limit since the last poll.
             await self.coordinator.async_look_again()
-            if self.is_on is None:
+            if not self.available or self.is_on is None:
                 raise HomeAssistantError(
                     translation_domain=DOMAIN, translation_key="not_sent"
                 )
