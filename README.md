@@ -17,6 +17,8 @@ Hitting the power cycle button turns PoE off, waits 10 seconds, and turns it bac
 <!-- ha-marketplace:exclude-start -->
 ## How to install
 
+You must have a GitHub account connected to Home Assistant's Marketplace before adding a repository like this one, and if you haven't already, it will prompt you to connect one when you add the repository.
+
 [![Open your Home Assistant instance and open a repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=chrisbennight&repository=ha-tp-easy-link-udp-rs&category=integration)
 
 You can also add it yourself: go to **Settings > Marketplace**, select **Add from link**, and paste `https://github.com/chrisbennight/ha-tp-easy-link-udp-rs`. Once the download finishes, restart Home Assistant.
