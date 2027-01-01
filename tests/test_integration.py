@@ -333,15 +333,18 @@ async def test_power_cycle_tries_to_turn_on_again(
     ]
 
 
-async def test_power_cycle_ends_when_off_was_never_sent(
+async def test_power_cycle_turns_on_when_off_was_never_sent(
     hass: HomeAssistant, switch: Mock, entry, no_wait
 ) -> None:
-    """An unreachable switch gives an error at once."""
-    switch.set_poe_port.side_effect = SwitchTimeoutError("t")
+    """The port may have been off before, so it still ends up on."""
+    switch.set_poe_port.side_effect = [SwitchTimeoutError("t")] * 2 + [None]
     with pytest.raises(HomeAssistantError) as raised:
         await act(hass, "button", "1_power_cycle", "press")
     assert raised.value.translation_key == "not_sent"
-    assert switch.set_poe_port.mock_calls == [call(1, enabled=False)] * 2
+    assert switch.set_poe_port.mock_calls == [
+        *[call(1, enabled=False)] * 2,
+        call(1, enabled=True),
+    ]
 
 
 async def test_power_cycle_says_when_power_stays_off(

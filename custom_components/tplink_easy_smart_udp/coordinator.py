@@ -224,9 +224,6 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         off_error = None
         try:
             await self._async_send("set_poe_port", port, enabled=False)
-        except SwitchTimeoutError as err:
-            # Never sent, so there is nothing to turn on again.
-            raise _error(err) from err
         except Exception as err:  # noqa: BLE001
             # The port may be off all the same.
             off_error = err
