@@ -84,6 +84,7 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         self.device_id = ""
         self.cable_results: dict[int, CableResult] = {}
         self._switch: Switch | None = None
+        self._opened = False
         self._refusals = 0
         self.apply_poll_interval()
 
@@ -125,7 +126,7 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         """Read, allowing for one lost packet and a changed address."""
         for _ in range(2):
             try:
-                if self._switch is None:
+                if not self._opened:
                     return await self._async_open()
                 return await self._async_call("read")
             except SwitchTimeoutError as err:
@@ -140,6 +141,7 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         The library remembers a table that stayed silent as missing, so look
         again when one that answered before is not there.
         """
+        self._opened = False
         data = self.config_entry.data
         for _ in range(2):
             self._switch = await async_open_switch(self.hass, data)
@@ -148,6 +150,7 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
             if all(getattr(snapshot, table) is not None for table in tables):
                 break
         self._update_entry({CONF_TABLES: tables})
+        self._opened = True
         return snapshot
 
     async def _async_follow(self) -> bool:

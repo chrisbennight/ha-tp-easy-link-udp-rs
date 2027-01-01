@@ -90,7 +90,10 @@ class EasySmartSwitch(EasySmartEntity, SwitchEntity):
         await self.async_set(self.entity_description.on)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
-        await self.async_set(self.entity_description.off)
+        off = self.entity_description.off
+        # A limit that is a number already stays as it is.
+        if off is False or self.is_on is not False:
+            await self.async_set(off)
 
 
 async_setup_entry = platform_setup((EasySmartSwitch, SWITCHES))

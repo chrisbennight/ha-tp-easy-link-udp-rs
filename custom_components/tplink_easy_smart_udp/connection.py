@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from functools import partial
 from ipaddress import IPv4Interface, ip_address
+import logging
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -12,6 +13,8 @@ from homeassistant.core import HomeAssistant
 
 from .const import CONF_OFFER, CONF_SESSION, CONF_TABLES, PROTOCOL_KEY
 from .library import EasySmartError, LoginError, Snapshot, Switch, SwitchInfo, discover
+
+_LOGGER = logging.getLogger(__name__)
 
 # Firmware does not say which login it expects, so setup tries these in turn.
 LOGIN_METHODS = (
@@ -98,15 +101,19 @@ async def async_discover(
     for interface in await async_get_interfaces(hass):
         ip = interface.ip
         if interface.enabled or (near and ip_address(near) in ip.network):
-            found += await hass.async_add_executor_job(
-                partial(
-                    discover,
-                    str(ip.ip),
-                    interface.mac,
-                    PROTOCOL_KEY,
-                    str(ip.network.broadcast_address),
+            try:
+                found += await hass.async_add_executor_job(
+                    partial(
+                        discover,
+                        str(ip.ip),
+                        interface.mac,
+                        PROTOCOL_KEY,
+                        str(ip.network.broadcast_address),
+                    )
                 )
-            )
+            except EasySmartError as err:
+                # The other adapters can still find the switch.
+                _LOGGER.warning("Could not search from %s: %s", ip.ip, err)
     return found
 
 

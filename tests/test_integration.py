@@ -8,7 +8,7 @@ import pytest
 from pytest_homeassistant.common import async_fire_time_changed
 from pytest_homeassistant.components.diagnostics import get_diagnostics_for_config_entry
 
-from custom_components.tplink_easy_smart_udp import coordinator
+from custom_components.tplink_easy_smart_udp import connection, coordinator
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -57,6 +57,31 @@ async def poll(hass: HomeAssistant) -> None:
     """Let the next poll happen."""
     async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=40))
     await hass.async_block_till_done(wait_background_tasks=True)
+
+
+async def test_a_silent_table_after_a_timeout_is_looked_for_again(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """A lost first read does not skip the check for missing tables."""
+    partial = make_snapshot(poe=False)
+    switch.read.side_effect = [SwitchTimeoutError(), partial, make_snapshot()]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, "switch", "1_poe") == "on"
+
+
+async def test_one_failing_adapter_does_not_stop_the_search(
+    hass: HomeAssistant, switch: Mock
+) -> None:
+    """Switches on the other adapters are still found."""
+    adapter = (await connection.async_get_interfaces(hass))[0]
+    library.discover.side_effect = [EasySmartError("busy"), [Row(mac=MAC)]]
+
+    async def interfaces(hass: HomeAssistant) -> list[connection.Interface]:
+        return [adapter, adapter]
+
+    with patch.object(connection, "async_get_interfaces", interfaces):
+        assert await connection.async_discover(hass) == [Row(mac=MAC)]
 
 
 @pytest.mark.parametrize("poe", [True, False])
@@ -153,6 +178,17 @@ async def test_a_change_is_sent_once_and_read_back(
     switch.reset_mock()
     await act(hass, domain, key, service, **data)
     assert switch.mock_calls == [expected, call.read()]
+
+
+async def test_turning_off_automatic_keeps_a_limit(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """A port that has a limit in watts already keeps it."""
+    switch.read.return_value.poe_ports[0].limit_w = 7.5
+    await poll(hass)
+    assert state(hass, "number", "1_poe_limit") == "7.5"
+    await act(hass, "switch", "1_automatic_power_limit", "turn_off")
+    switch.set_poe_port.assert_not_called()
 
 
 async def test_cable_test(hass: HomeAssistant, switch: Mock, entry) -> None:
