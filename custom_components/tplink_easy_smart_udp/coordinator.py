@@ -143,19 +143,26 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         """Open the switch and look for its tables.
 
         The library remembers a table that stayed silent as missing, so look
-        again when one that answered before is not there.
+        again when one that answered before is not there. Each look can miss a
+        different table, and a table seen only once still counts.
         """
         self._opened = False
         data = self.config_entry.data
-        for _ in range(2):
+        for _ in range(3):
             self._switch = await async_open_switch(self.hass, data)
             snapshot = await self._async_call("read")
             tables = known_tables(data, snapshot)
+            data = {**data, CONF_TABLES: tables}
             if all(getattr(snapshot, table) is not None for table in tables):
                 break
         self._update_entry({CONF_TABLES: tables})
         self._opened = True
         return snapshot
+
+    async def async_look_again(self) -> None:
+        """Read now, and look for the tables that were silent."""
+        self._opened = False
+        await self.async_refresh()
 
     async def _async_follow(self) -> bool:
         """Look for the switch at a new address."""
@@ -227,6 +234,7 @@ class EasySmartCoordinator(DataUpdateCoordinator[Snapshot]):
         except Exception as err:  # noqa: BLE001
             # The port may be off all the same.
             off_error = err
+            _LOGGER.warning("Turning off PoE on port %s failed: %r", port, err)
         with suppress(TimeoutError):
             async with asyncio.timeout(self.option(CONF_CYCLE_WAIT)):
                 await stopping.wait()

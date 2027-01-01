@@ -193,6 +193,29 @@ async def test_turning_off_automatic_keeps_a_limit(
     switch.set_poe_port.assert_not_called()
 
 
+@pytest.mark.parametrize("found", [7.5, "auto", None])
+async def test_turning_off_automatic_reads_an_unknown_limit_first(
+    hass: HomeAssistant, switch: Mock, entry, found
+) -> None:
+    """A lower limit is not replaced because its table was silent for a while."""
+    switch.read.side_effect = SwitchTimeoutError()
+    await poll(hass)
+    switch.read.side_effect = None
+    switch.read.return_value = make_snapshot(poe=False)
+    await poll(hass)
+    assert state(hass, "switch", "1_automatic_power_limit") == "unknown"
+    if found is None:
+        with pytest.raises(HomeAssistantError) as raised:
+            await act(hass, "switch", "1_automatic_power_limit", "turn_off")
+        assert raised.value.translation_key == "not_sent"
+    else:
+        switch.read.return_value = make_snapshot()
+        switch.read.return_value.poe_ports[0].limit_w = found
+        await act(hass, "switch", "1_automatic_power_limit", "turn_off")
+    sent = [call(1, limit_w=30.0)] if found == "auto" else []
+    assert switch.set_poe_port.mock_calls == sent
+
+
 async def test_cable_test(hass: HomeAssistant, switch: Mock, entry) -> None:
     """The result of a cable test shows on the port."""
     switch.cable_test.return_value = Row(port=2, condition="open", distance=12)
@@ -278,6 +301,19 @@ async def test_a_silent_table_is_looked_for_again(
     assert state(hass, "switch", "1_poe") == "on"
 
 
+async def test_each_setup_read_can_miss_another_table(
+    hass: HomeAssistant, switch: Mock, entry
+) -> None:
+    """A feature that answered once during setup gets its controls."""
+    no_led = make_snapshot()
+    no_led.led = None
+    switch.read.side_effect = [no_led, make_snapshot(poe=False), make_snapshot()]
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert state(hass, "switch", "1_poe") == "on"
+    assert state(hass, "switch", "led") == "on"
+
+
 async def test_repeated_refusals_ask_for_the_login(
     hass: HomeAssistant, switch: Mock, entry
 ) -> None:
@@ -348,12 +384,13 @@ async def test_power_cycle_turns_on_when_off_was_never_sent(
 
 
 async def test_power_cycle_says_when_power_stays_off(
-    hass: HomeAssistant, switch: Mock, entry, no_wait
+    hass: HomeAssistant, switch: Mock, entry, no_wait, caplog
 ) -> None:
     """The error names the port when every attempt fails."""
-    fail = Mock(side_effect=SwitchTimeoutError("t"))
+    fail_on = Mock(side_effect=SwitchTimeoutError("t"))
+    fail_off = Mock(side_effect=UnconfirmedError("no answer to off"))
     switch.set_poe_port.side_effect = lambda port, *, enabled: (
-        fail() if enabled else None
+        fail_on() if enabled else fail_off()
     )
     reading = make_snapshot()
     reading.poe_ports[0].enabled = False
@@ -362,6 +399,7 @@ async def test_power_cycle_says_when_power_stays_off(
         await act(hass, "button", "1_power_cycle", "press")
     assert raised.value.translation_key == "power_on_failed"
     assert raised.value.translation_placeholders == {"port": "1", "error": "t"}
+    assert "no answer to off" in caplog.text
     assert state(hass, "switch", "1_poe") == "off"
 
 
